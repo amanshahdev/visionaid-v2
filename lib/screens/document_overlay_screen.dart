@@ -118,76 +118,84 @@ class _DocumentOverlayScreenState extends State<DocumentOverlayScreen> {
             Expanded(
               child: loading
                   ? Center(child: CircularProgressIndicator(color: Colors.white))
-                  : extractedText == null
-                      ? Center(child: Text('No text found', style: TextStyle(color: Colors.white)))
-                      : Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8),
-                          child: Container(
-                            width: double.infinity,
-                            decoration: BoxDecoration(
-                              color: Colors.black,
-                              borderRadius: BorderRadius.circular(24),
-                            ),
-                            padding: const EdgeInsets.all(24),
-                            child: Text(
-                              extractedText!,
-                              style: TextStyle(color: Colors.white, fontSize: 18),
-                            ),
-                          ),
+                  : Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8),
+                      child: Container(
+                        width: double.infinity,
+                        decoration: BoxDecoration(
+                          color: Colors.black,
+                          borderRadius: BorderRadius.circular(24),
                         ),
+                        padding: const EdgeInsets.all(24),
+                        child: (extractedText == null || extractedText!.trim().isEmpty)
+                            ? Text('No text could be extracted from this image.', style: TextStyle(color: Colors.white70, fontSize: 18))
+                            : Text(extractedText!, style: TextStyle(color: Colors.white, fontSize: 18)),
+                      ),
+                    ),
             ),
-            if (!loading && audioUrl != null)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12),
-                child: Column(
-                  children: [
-                    Slider(
-                      value: _position.inSeconds.toDouble().clamp(0, _duration.inSeconds.toDouble()),
-                      onChanged: (v) async {
-                        await _audioPlayer!.seek(Duration(seconds: v.toInt()));
-                      },
-                      min: 0,
-                      max: _duration.inSeconds.toDouble() > 0 ? _duration.inSeconds.toDouble() : 1,
-                      activeColor: Colors.white,
-                      inactiveColor: Colors.white24,
-                    ),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12),
+              child: (audioUrl == null || audioUrl!.isEmpty)
+                  ? Container(
+                      width: double.infinity,
+                      decoration: BoxDecoration(
+                        color: Colors.white10,
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      padding: const EdgeInsets.all(16),
+                      child: Center(
+                        child: Text('No audio extracted.', style: TextStyle(color: Colors.white70, fontSize: 16)),
+                      ),
+                    )
+                  : Column(
                       children: [
-                        Text(_formatDuration(_position), style: TextStyle(color: Colors.white)),
-                        Text(_formatDuration(_duration), style: TextStyle(color: Colors.white)),
+                        Slider(
+                          value: _position.inSeconds.toDouble().clamp(0, _duration.inSeconds.toDouble()),
+                          onChanged: (v) async {
+                            await _audioPlayer!.seek(Duration(seconds: v.toInt()));
+                          },
+                          min: 0,
+                          max: _duration.inSeconds.toDouble() > 0 ? _duration.inSeconds.toDouble() : 1,
+                          activeColor: Colors.white,
+                          inactiveColor: Colors.white24,
+                        ),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(_formatDuration(_position), style: TextStyle(color: Colors.white)),
+                            Text(_formatDuration(_duration), style: TextStyle(color: Colors.white)),
+                          ],
+                        ),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            IconButton(
+                              icon: Icon(Icons.replay_10, color: Colors.white),
+                              onPressed: () async {
+                                final newPos = _position - Duration(seconds: 10);
+                                await _audioPlayer!.seek(newPos > Duration.zero ? newPos : Duration.zero);
+                              },
+                            ),
+                            IconButton(
+                              icon: Icon(_playerState == PlayerState.playing ? Icons.pause : Icons.play_arrow, color: Colors.white, size: 36),
+                              onPressed: _playPauseAudio,
+                            ),
+                            IconButton(
+                              icon: Icon(Icons.forward_10, color: Colors.white),
+                              onPressed: () async {
+                                final newPos = _position + Duration(seconds: 10);
+                                await _audioPlayer!.seek(newPos < _duration ? newPos : _duration);
+                              },
+                            ),
+                            IconButton(
+                              icon: Icon(Icons.volume_up, color: Colors.white),
+                              onPressed: () {},
+                            ),
+                          ],
+                        ),
                       ],
                     ),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        IconButton(
-                          icon: Icon(Icons.replay_10, color: Colors.white),
-                          onPressed: () async {
-                            final newPos = _position - Duration(seconds: 10);
-                            await _audioPlayer!.seek(newPos > Duration.zero ? newPos : Duration.zero);
-                          },
-                        ),
-                        IconButton(
-                          icon: Icon(_playerState == PlayerState.playing ? Icons.pause : Icons.play_arrow, color: Colors.white, size: 36),
-                          onPressed: _playPauseAudio,
-                        ),
-                        IconButton(
-                          icon: Icon(Icons.forward_10, color: Colors.white),
-                          onPressed: () async {
-                            final newPos = _position + Duration(seconds: 10);
-                            await _audioPlayer!.seek(newPos < _duration ? newPos : _duration);
-                          },
-                        ),
-                        IconButton(
-                          icon: Icon(Icons.volume_up, color: Colors.white),
-                          onPressed: () {},
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
+            ),
           ],
         ),
       ),

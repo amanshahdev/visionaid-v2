@@ -11,9 +11,9 @@ class CaptureScreen extends StatefulWidget {
 class _CaptureScreenState extends State<CaptureScreen> {
   File? _image;
 
-  Future<void> _pickImage() async {
+  Future<void> _pickImage(ImageSource source) async {
     final picker = ImagePicker();
-    final pickedFile = await picker.pickImage(source: ImageSource.camera);
+    final pickedFile = await picker.pickImage(source: source);
     if (pickedFile != null) {
       setState(() {
         _image = File(pickedFile.path);
@@ -26,6 +26,33 @@ class _CaptureScreenState extends State<CaptureScreen> {
         ),
       );
     }
+  }
+
+  void _showSourceDialog() {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Select Image Source'),
+        actions: [
+          TextButton.icon(
+            icon: Icon(Icons.camera_alt),
+            label: Text('Camera'),
+            onPressed: () {
+              Navigator.pop(context);
+              _pickImage(ImageSource.camera);
+            },
+          ),
+          TextButton.icon(
+            icon: Icon(Icons.photo_library),
+            label: Text('Gallery'),
+            onPressed: () {
+              Navigator.pop(context);
+              _pickImage(ImageSource.gallery);
+            },
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -67,7 +94,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
                         padding: EdgeInsets.symmetric(vertical: 18),
                         textStyle: TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
                       ),
-                      onPressed: _pickImage,
+                      onPressed: _showSourceDialog,
                     ),
                   ),
                   SizedBox(height: 16),
