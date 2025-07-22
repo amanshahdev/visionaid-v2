@@ -17,11 +17,30 @@ class _DocumentOverlayScreenState extends State<DocumentOverlayScreen> {
   String? audioUrl;
   bool loading = true;
   AudioPlayer? _audioPlayer;
+  PlayerState _playerState = PlayerState.stopped;
+  Duration _duration = Duration.zero;
+  Duration _position = Duration.zero;
 
   @override
   void initState() {
     super.initState();
     _processImage();
+    _audioPlayer = AudioPlayer();
+    _audioPlayer!.onPlayerStateChanged.listen((state) {
+      setState(() {
+        _playerState = state;
+      });
+    });
+    _audioPlayer!.onDurationChanged.listen((d) {
+      setState(() {
+        _duration = d;
+      });
+    });
+    _audioPlayer!.onPositionChanged.listen((p) {
+      setState(() {
+        _position = p;
+      });
+    });
   }
 
   Future<void> _processImage() async {
@@ -48,16 +67,26 @@ class _DocumentOverlayScreenState extends State<DocumentOverlayScreen> {
     }
   }
 
-  Future<void> _playAudio() async {
+  Future<void> _playPauseAudio() async {
     if (audioUrl == null) return;
-    _audioPlayer ??= AudioPlayer();
-    await _audioPlayer!.play(UrlSource('http://10.0.2.2:8000$audioUrl'));
+    if (_playerState == PlayerState.playing) {
+      await _audioPlayer!.pause();
+    } else {
+      await _audioPlayer!.play(UrlSource('http://10.0.2.2:8000$audioUrl'));
+    }
   }
 
   @override
   void dispose() {
     _audioPlayer?.dispose();
     super.dispose();
+  }
+
+  String _formatDuration(Duration d) {
+    String twoDigits(int n) => n.toString().padLeft(2, '0');
+    final minutes = twoDigits(d.inMinutes.remainder(60));
+    final seconds = twoDigits(d.inSeconds.remainder(60));
+    return '$minutes:$seconds';
   }
 
   @override
@@ -93,8 +122,17 @@ class _DocumentOverlayScreenState extends State<DocumentOverlayScreen> {
                       ? Center(child: Text('No text found', style: TextStyle(color: Colors.white)))
                       : Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8),
-                          child: ListView(
-                            children: _buildTextBlocks(extractedText!),
+                          child: Container(
+                            width: double.infinity,
+                            decoration: BoxDecoration(
+                              color: Colors.black,
+                              borderRadius: BorderRadius.circular(24),
+                            ),
+                            padding: const EdgeInsets.all(24),
+                            child: Text(
+                              extractedText!,
+                              style: TextStyle(color: Colors.white, fontSize: 18),
+                            ),
                           ),
                         ),
             ),
@@ -104,16 +142,20 @@ class _DocumentOverlayScreenState extends State<DocumentOverlayScreen> {
                 child: Column(
                   children: [
                     Slider(
-                      value: 0,
-                      onChanged: (v) {},
+                      value: _position.inSeconds.toDouble().clamp(0, _duration.inSeconds.toDouble()),
+                      onChanged: (v) async {
+                        await _audioPlayer!.seek(Duration(seconds: v.toInt()));
+                      },
                       min: 0,
-                      max: 1,
+                      max: _duration.inSeconds.toDouble() > 0 ? _duration.inSeconds.toDouble() : 1,
+                      activeColor: Colors.white,
+                      inactiveColor: Colors.white24,
                     ),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text('00:00', style: TextStyle(color: Colors.white)),
-                        Text('00:00', style: TextStyle(color: Colors.white)),
+                        Text(_formatDuration(_position), style: TextStyle(color: Colors.white)),
+                        Text(_formatDuration(_duration), style: TextStyle(color: Colors.white)),
                       ],
                     ),
                     Row(
@@ -121,15 +163,21 @@ class _DocumentOverlayScreenState extends State<DocumentOverlayScreen> {
                       children: [
                         IconButton(
                           icon: Icon(Icons.replay_10, color: Colors.white),
-                          onPressed: () {},
+                          onPressed: () async {
+                            final newPos = _position - Duration(seconds: 10);
+                            await _audioPlayer!.seek(newPos > Duration.zero ? newPos : Duration.zero);
+                          },
                         ),
                         IconButton(
-                          icon: Icon(Icons.play_arrow, color: Colors.white, size: 36),
-                          onPressed: _playAudio,
+                          icon: Icon(_playerState == PlayerState.playing ? Icons.pause : Icons.play_arrow, color: Colors.white, size: 36),
+                          onPressed: _playPauseAudio,
                         ),
                         IconButton(
                           icon: Icon(Icons.forward_10, color: Colors.white),
-                          onPressed: () {},
+                          onPressed: () async {
+                            final newPos = _position + Duration(seconds: 10);
+                            await _audioPlayer!.seek(newPos < _duration ? newPos : _duration);
+                          },
                         ),
                         IconButton(
                           icon: Icon(Icons.volume_up, color: Colors.white),
@@ -144,25 +192,5 @@ class _DocumentOverlayScreenState extends State<DocumentOverlayScreen> {
         ),
       ),
     );
-  }
-
-  List<Widget> _buildTextBlocks(String text) {
-    // Split text into lines and show each as a black rounded rectangle
-    final lines = text.split(RegExp(r'(?<=\.)\s+|\n+'));
-    return lines
-        .where((line) => line.trim().isNotEmpty)
-        .map((line) => Container(
-              margin: const EdgeInsets.symmetric(vertical: 8),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
-              decoration: BoxDecoration(
-                color: Colors.black,
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Text(
-                line,
-                style: TextStyle(color: Colors.white, fontSize: 16),
-              ),
-            ))
-        .toList();
   }
 } 
