@@ -4,7 +4,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter_tts/flutter_tts.dart';
-import 'package:audioplayers/audioplayers.dart';
+import 'package:just_audio/just_audio.dart';
+
+const String savedRecordingsFile = 'saved_recordings.json';
 
 class DocumentOverlayScreen extends StatefulWidget {
   final File? imageFile;
@@ -20,69 +22,50 @@ class DocumentOverlayScreen extends StatefulWidget {
 class _DocumentOverlayScreenState extends State<DocumentOverlayScreen> {
   String? extractedText;
   String? localAudioPath;
+  String? localTextPath;
   bool loading = true;
   String? audioError;
   FlutterTts flutterTts = FlutterTts();
   AudioPlayer? _audioPlayer;
-  PlayerState _playerState = PlayerState.stopped;
   Duration _duration = Duration.zero;
   Duration _position = Duration.zero;
   bool _isPlaying = false;
   bool _isSeeking = false;
+  List<String> _lines = [];
+  int _currentLine = 0;
 
   @override
   void initState() {
     super.initState();
     _audioPlayer = AudioPlayer();
-    _audioPlayer!.onPlayerStateChanged.listen((state) {
+    _audioPlayer!.playerStateStream.listen((state) {
       if (!mounted) return;
       setState(() {
-        _playerState = state;
-        _isPlaying = state == PlayerState.playing;
+        _isPlaying = state.playing;
       });
     });
-    _audioPlayer!.onDurationChanged.listen((d) {
+    _audioPlayer!.durationStream.listen((d) {
       if (!mounted) return;
       setState(() {
-        _duration = d;
+        _duration = d ?? Duration.zero;
       });
     });
-    _audioPlayer!.onPositionChanged.listen((p) {
+    _audioPlayer!.positionStream.listen((p) {
       if (!mounted) return;
       if (!_isSeeking) {
         setState(() {
           _position = p;
+          if (_lines.isNotEmpty && _duration.inMilliseconds > 0) {
+            final perLine = _duration.inMilliseconds ~/ _lines.length;
+            _currentLine = (_position.inMilliseconds ~/ (perLine > 0 ? perLine : 1)).clamp(0, _lines.length - 1);
+          }
         });
       }
     });
-    if (widget.textUrl != null) {
-      _fetchSavedText();
+    if (widget.textUrl != null && widget.audioUrl != null) {
+      _loadLocalSavedFile(widget.textUrl!, widget.audioUrl!);
     } else if (widget.imageFile != null) {
       _processImage();
-    }
-  }
-
-  Future<void> _fetchSavedText() async {
-    setState(() => loading = true);
-    try {
-      final textResp = await http.get(Uri.parse('http://${widget.backendHost}${widget.textUrl}'));
-      if (textResp.statusCode == 200) {
-        setState(() {
-          extractedText = textResp.body;
-          loading = false;
-        });
-        await _generateAndSaveAudio(textResp.body);
-      } else {
-        setState(() {
-          extractedText = 'Error loading text file (${textResp.statusCode})';
-          loading = false;
-        });
-      }
-    } catch (e) {
-      setState(() {
-        extractedText = 'Error loading text file: $e';
-        loading = false;
-      });
     }
   }
 
@@ -100,10 +83,10 @@ class _DocumentOverlayScreenState extends State<DocumentOverlayScreen> {
       if (!mounted) return;
       setState(() {
         extractedText = data['extracted_text'];
+        _lines = data['extracted_text'].split(RegExp(r'\n+|(?<=\.)\s+'));
         loading = false;
       });
-      await _generateAndSaveAudio(data['extracted_text']);
-      await _saveToSavedFiles(data['extracted_text']);
+      await _generateAndSaveAudioAndText(data['extracted_text']);
     } else {
       if (!mounted) return;
       setState(() {
@@ -113,23 +96,98 @@ class _DocumentOverlayScreenState extends State<DocumentOverlayScreen> {
     }
   }
 
-  Future<void> _generateAndSaveAudio(String text) async {
+  Future<void> _generateAndSaveAudioAndText(String text) async {
     final dir = await getApplicationDocumentsDirectory();
-    final file = File('${dir.path}/output_${DateTime.now().millisecondsSinceEpoch}.wav');
-    await flutterTts.setLanguage("en-US");
-    await flutterTts.setSpeechRate(0.5);
-    await flutterTts.synthesizeToFile(text, file.path);
-    setState(() {
-      localAudioPath = file.path;
-    });
-    // Preload audio for duration
-    await _audioPlayer!.setSource(DeviceFileSource(file.path));
+    final timestamp = DateTime.now().millisecondsSinceEpoch;
+    final textFile = File('${dir.path}/output_$timestamp.txt');
+    await textFile.writeAsString(text);
+    print('Saved text file: ${textFile.path}');
+    print('Text file exists: ${await textFile.exists()}');
+    print('Text file length: ${await textFile.length()}');
+
+    // Try to generate MP3 if supported
+    String audioPath = '${dir.path}/output_$timestamp.mp3';
+    bool mp3Success = false;
+    try {
+      await flutterTts.setLanguage("en-US");
+      await flutterTts.setSpeechRate(0.5);
+      await flutterTts.synthesizeToFile(text, audioPath);
+      final audioFile = File(audioPath);
+      print('Saved audio file (mp3): ${audioFile.path}');
+      print('Audio file exists: ${await audioFile.exists()}');
+      print('Audio file length: ${await audioFile.length()}');
+      if (await audioFile.exists() && await audioFile.length() > 0) {
+        mp3Success = true;
+        setState(() {
+          localAudioPath = audioFile.path;
+          localTextPath = textFile.path;
+        });
+        await _audioPlayer!.setFilePath(audioFile.path);
+        await _saveToSavedFiles(textFile.path, audioFile.path, timestamp);
+      }
+    } catch (e) {
+      print('MP3 synthesizeToFile failed: $e');
+    }
+    if (!mp3Success) {
+      // Fallback to WAV
+      audioPath = '${dir.path}/output_$timestamp.wav';
+      try {
+        await flutterTts.synthesizeToFile(text, audioPath);
+        final audioFile = File(audioPath);
+        print('Saved audio file (wav): ${audioFile.path}');
+        print('Audio file exists: ${await audioFile.exists()}');
+        print('Audio file length: ${await audioFile.length()}');
+        setState(() {
+          localAudioPath = audioFile.path;
+          localTextPath = textFile.path;
+        });
+        await _audioPlayer!.setFilePath(audioFile.path);
+        await _saveToSavedFiles(textFile.path, audioFile.path, timestamp);
+      } catch (e) {
+        setState(() {
+          audioError = 'Failed to save audio/text: $e';
+        });
+        print('Save error: $e');
+      }
+    }
   }
 
-  Future<void> _saveToSavedFiles(String text) async {
+  Future<void> _saveToSavedFiles(String textPath, String audioPath, int timestamp) async {
     final dir = await getApplicationDocumentsDirectory();
-    final textFile = File('${dir.path}/output_${DateTime.now().millisecondsSinceEpoch}.txt');
-    await textFile.writeAsString(text);
+    final savedListFile = File('${dir.path}/$savedRecordingsFile');
+    List<Map<String, String>> savedList = [];
+    if (await savedListFile.exists()) {
+      final content = await savedListFile.readAsString();
+      savedList = List<Map<String, String>>.from(json.decode(content));
+    }
+    savedList.add({
+      'base': 'output_$timestamp',
+      'text_path': textPath,
+      'audio_path': audioPath,
+    });
+    await savedListFile.writeAsString(json.encode(savedList));
+  }
+
+  Future<void> _loadLocalSavedFile(String textPath, String audioPath) async {
+    setState(() => loading = true);
+    final textFile = File(textPath);
+    final audioFile = File(audioPath);
+    if (await textFile.exists() && await audioFile.exists()) {
+      final text = await textFile.readAsString();
+      setState(() {
+        extractedText = text;
+        _lines = text.split(RegExp(r'\n+|(?<=\.)\s+'));
+        localAudioPath = audioFile.path;
+        localTextPath = textFile.path;
+        loading = false;
+      });
+      await _audioPlayer!.setFilePath(audioFile.path);
+    } else {
+      setState(() {
+        extractedText = 'Saved file not found.';
+        loading = false;
+      });
+    }
   }
 
   Future<void> _playPauseAudio() async {
@@ -138,7 +196,7 @@ class _DocumentOverlayScreenState extends State<DocumentOverlayScreen> {
       if (_isPlaying) {
         await _audioPlayer!.pause();
       } else {
-        await _audioPlayer!.play(DeviceFileSource(localAudioPath!));
+        await _audioPlayer!.play();
       }
     } catch (e) {
       setState(() {
@@ -215,7 +273,23 @@ class _DocumentOverlayScreenState extends State<DocumentOverlayScreen> {
                         padding: const EdgeInsets.all(24),
                         child: (extractedText == null || extractedText!.trim().isEmpty)
                             ? Text('No text could be extracted from this image.', style: TextStyle(color: Colors.white70, fontSize: 18))
-                            : Text(extractedText!, style: TextStyle(color: Colors.white, fontSize: 18)),
+                            : Scrollbar(
+                                thumbVisibility: true,
+                                child: ListView.builder(
+                                  itemCount: _lines.length,
+                                  itemBuilder: (context, idx) => Padding(
+                                    padding: const EdgeInsets.symmetric(vertical: 4.0),
+                                    child: Text(
+                                      _lines[idx],
+                                      style: TextStyle(
+                                        color: idx == _currentLine ? Colors.amber : Colors.white,
+                                        fontWeight: idx == _currentLine ? FontWeight.bold : FontWeight.normal,
+                                        fontSize: 18,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
                       ),
                     ),
             ),
@@ -268,11 +342,6 @@ class _DocumentOverlayScreenState extends State<DocumentOverlayScreen> {
                                 _seekTo(newPos < _duration ? newPos : _duration);
                               },
                             ),
-                            IconButton(
-                              icon: Icon(Icons.volume_up, color: Colors.white),
-                              tooltip: 'Volume',
-                              onPressed: () {},
-                            ),
                           ],
                         ),
                         Slider(
@@ -292,9 +361,6 @@ class _DocumentOverlayScreenState extends State<DocumentOverlayScreen> {
                             Text(_formatDuration(_duration), style: TextStyle(color: Colors.white)),
                           ],
                         ),
-                        SizedBox(height: 8),
-                        Text('Accessible Audio Player', style: TextStyle(color: Colors.white70)),
-                        Text('Swipe up/down for more options', style: TextStyle(color: Colors.white38, fontSize: 12)),
                       ],
                     ),
             ),

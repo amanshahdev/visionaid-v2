@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
+import 'dart:io';
+import 'package:path_provider/path_provider.dart';
 import 'dart:convert';
 import 'document_overlay_screen.dart';
 
-const String backendHost = '192.168.0.105:8000'; // Centralized backend host
+const String savedRecordingsFile = 'saved_recordings.json';
 
 class SavedFilesScreen extends StatefulWidget {
   @override
@@ -11,7 +12,7 @@ class SavedFilesScreen extends StatefulWidget {
 }
 
 class _SavedFilesScreenState extends State<SavedFilesScreen> {
-  List<Map<String, dynamic>> files = [];
+  List<Map<String, String>> files = [];
   bool loading = true;
   String? error;
 
@@ -27,19 +28,17 @@ class _SavedFilesScreenState extends State<SavedFilesScreen> {
       error = null;
     });
     try {
-      final response = await http.get(Uri.parse('http://$backendHost/saved_files/'));
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-        setState(() {
-          files = List<Map<String, dynamic>>.from(data['files']);
-          loading = false;
-        });
-      } else {
-        setState(() {
-          error = 'Failed to fetch files (${response.statusCode})';
-          loading = false;
-        });
+      final dir = await getApplicationDocumentsDirectory();
+      final savedListFile = File('${dir.path}/$savedRecordingsFile');
+      List<Map<String, String>> result = [];
+      if (await savedListFile.exists()) {
+        final content = await savedListFile.readAsString();
+        result = List<Map<String, String>>.from(json.decode(content));
       }
+      setState(() {
+        files = result;
+        loading = false;
+      });
     } catch (e) {
       setState(() {
         error = 'Error: $e';
@@ -68,9 +67,9 @@ class _SavedFilesScreenState extends State<SavedFilesScreen> {
                       itemBuilder: (context, index) {
                         final file = files[index];
                         return ListTile(
-                          title: Text(file['base'], style: TextStyle(color: Colors.white)),
-                          subtitle: Text(file['text_url'], style: TextStyle(color: Colors.white70, fontSize: 12)),
-                          trailing: file['audio_url'] != null
+                          title: Text(file['base'] ?? '', style: TextStyle(color: Colors.white)),
+                          subtitle: Text(file['text_path'] ?? '', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                          trailing: file['audio_path'] != null && file['audio_path'] != ''
                               ? IconButton(
                                   icon: Icon(Icons.play_arrow, color: Colors.white),
                                   onPressed: () {
@@ -79,9 +78,10 @@ class _SavedFilesScreenState extends State<SavedFilesScreen> {
                                       MaterialPageRoute(
                                         builder: (_) => DocumentOverlayScreen(
                                           imageFile: null,
-                                          backendHost: backendHost,
-                                          textUrl: file['text_url'],
-                                          audioUrl: file['audio_url'],
+                                          backendHost: '',
+                                          textUrl: file['text_path'],
+                                          audioUrl: file['audio_path'],
+                                          key: ValueKey(file['audio_path']),
                                         ),
                                       ),
                                     );
@@ -94,9 +94,10 @@ class _SavedFilesScreenState extends State<SavedFilesScreen> {
                               MaterialPageRoute(
                                 builder: (_) => DocumentOverlayScreen(
                                   imageFile: null,
-                                  backendHost: backendHost,
-                                  textUrl: file['text_url'],
-                                  audioUrl: file['audio_url'],
+                                  backendHost: '',
+                                  textUrl: file['text_path'],
+                                  audioUrl: file['audio_path'],
+                                  key: ValueKey(file['text_path']),
                                 ),
                               ),
                             );
