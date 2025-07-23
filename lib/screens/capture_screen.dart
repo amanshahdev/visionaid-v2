@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'document_overlay_screen.dart';
 
+const String backendHost = '192.168.0.105:8000'; // Centralized backend host
+
 class CaptureScreen extends StatefulWidget {
   @override
   _CaptureScreenState createState() => _CaptureScreenState();
@@ -18,11 +20,11 @@ class _CaptureScreenState extends State<CaptureScreen> {
       setState(() {
         _image = File(pickedFile.path);
       });
-      // Navigate to DocumentOverlayScreen with the image
+      // Navigate to DocumentOverlayScreen with the image and backendHost
       Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (_) => DocumentOverlayScreen(imageFile: File(pickedFile.path)),
+          builder: (_) => DocumentOverlayScreen(imageFile: File(pickedFile.path), backendHost: backendHost),
         ),
       );
     }

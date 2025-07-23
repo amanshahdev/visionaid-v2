@@ -1,12 +1,13 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:audioplayers/audioplayers.dart';
 import 'dart:convert';
+import 'dart:io';
 
 class DocumentOverlayScreen extends StatefulWidget {
   final File imageFile;
-  const DocumentOverlayScreen({Key? key, required this.imageFile}) : super(key: key);
+  final String backendHost;
+  const DocumentOverlayScreen({Key? key, required this.imageFile, required this.backendHost}) : super(key: key);
 
   @override
   State<DocumentOverlayScreen> createState() => _DocumentOverlayScreenState();
@@ -16,6 +17,7 @@ class _DocumentOverlayScreenState extends State<DocumentOverlayScreen> {
   String? extractedText;
   String? audioUrl;
   bool loading = true;
+  String? audioError;
   AudioPlayer? _audioPlayer;
   PlayerState _playerState = PlayerState.stopped;
   Duration _duration = Duration.zero;
@@ -27,16 +29,19 @@ class _DocumentOverlayScreenState extends State<DocumentOverlayScreen> {
     _processImage();
     _audioPlayer = AudioPlayer();
     _audioPlayer!.onPlayerStateChanged.listen((state) {
+      if (!mounted) return;
       setState(() {
         _playerState = state;
       });
     });
     _audioPlayer!.onDurationChanged.listen((d) {
+      if (!mounted) return;
       setState(() {
         _duration = d;
       });
     });
     _audioPlayer!.onPositionChanged.listen((p) {
+      if (!mounted) return;
       setState(() {
         _position = p;
       });
@@ -47,19 +52,21 @@ class _DocumentOverlayScreenState extends State<DocumentOverlayScreen> {
     setState(() => loading = true);
     var request = http.MultipartRequest(
       'POST',
-      Uri.parse('http://10.0.2.2:8000/extract/'),
+      Uri.parse('http://${widget.backendHost}/extract/'),
     );
     request.files.add(await http.MultipartFile.fromPath('file', widget.imageFile.path));
     var response = await request.send();
     if (response.statusCode == 200) {
       var respStr = await response.stream.bytesToString();
       var data = json.decode(respStr);
+      if (!mounted) return;
       setState(() {
         extractedText = data['extracted_text'];
         audioUrl = data['audio_url'];
         loading = false;
       });
     } else {
+      if (!mounted) return;
       setState(() {
         extractedText = 'Error: ${response.statusCode}';
         loading = false;
@@ -69,10 +76,27 @@ class _DocumentOverlayScreenState extends State<DocumentOverlayScreen> {
 
   Future<void> _playPauseAudio() async {
     if (audioUrl == null) return;
-    if (_playerState == PlayerState.playing) {
-      await _audioPlayer!.pause();
-    } else {
-      await _audioPlayer!.play(UrlSource('http://10.0.2.2:8000$audioUrl'));
+    String url = audioUrl!;
+    if (url.startsWith('/')) {
+      url = 'http://${widget.backendHost}$url';
+    } else if (!url.startsWith('http')) {
+      url = 'http://${widget.backendHost}/$url';
+    }
+    print('Audio URL: $url');
+    try {
+      if (_playerState == PlayerState.playing) {
+        await _audioPlayer!.pause();
+      } else {
+        await _audioPlayer!.play(UrlSource(url));
+        setState(() {
+          audioError = null;
+        });
+      }
+    } catch (e) {
+      setState(() {
+        audioError = 'Failed to load audio.';
+      });
+      print('Audio playback error: $e');
     }
   }
 
@@ -117,7 +141,14 @@ class _DocumentOverlayScreenState extends State<DocumentOverlayScreen> {
             ),
             Expanded(
               child: loading
-                  ? Center(child: CircularProgressIndicator(color: Colors.white))
+                  ? Center(child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        CircularProgressIndicator(color: Colors.white),
+                        SizedBox(height: 16),
+                        Text('Processing, please wait...', style: TextStyle(color: Colors.white70)),
+                      ],
+                    ))
                   : Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8),
                       child: Container(
@@ -143,12 +174,56 @@ class _DocumentOverlayScreenState extends State<DocumentOverlayScreen> {
                         borderRadius: BorderRadius.circular(16),
                       ),
                       padding: const EdgeInsets.all(16),
-                      child: Center(
-                        child: Text('No audio extracted.', style: TextStyle(color: Colors.white70, fontSize: 16)),
+                      child: Column(
+                        children: [
+                          Slider(
+                            value: 0,
+                            onChanged: null,
+                            min: 0,
+                            max: 1,
+                            activeColor: Colors.grey,
+                            inactiveColor: Colors.grey[400],
+                          ),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text('00:00', style: TextStyle(color: Colors.grey)),
+                              Text('00:00', style: TextStyle(color: Colors.grey)),
+                            ],
+                          ),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              IconButton(
+                                icon: Icon(Icons.replay_10, color: Colors.grey),
+                                onPressed: null,
+                              ),
+                              IconButton(
+                                icon: Icon(Icons.play_arrow, color: Colors.grey, size: 36),
+                                onPressed: null,
+                              ),
+                              IconButton(
+                                icon: Icon(Icons.forward_10, color: Colors.grey),
+                                onPressed: null,
+                              ),
+                              IconButton(
+                                icon: Icon(Icons.volume_up, color: Colors.grey),
+                                onPressed: null,
+                              ),
+                            ],
+                          ),
+                          SizedBox(height: 8),
+                          Text('No audio extracted.', style: TextStyle(color: Colors.grey, fontSize: 16)),
+                        ],
                       ),
                     )
                   : Column(
                       children: [
+                        if (audioError != null)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8.0),
+                            child: Text(audioError!, style: TextStyle(color: Colors.redAccent)),
+                          ),
                         Slider(
                           value: _position.inSeconds.toDouble().clamp(0, _duration.inSeconds.toDouble()),
                           onChanged: (v) async {
