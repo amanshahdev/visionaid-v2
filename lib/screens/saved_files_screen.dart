@@ -74,14 +74,14 @@ class _SavedFilesScreenState extends State<SavedFilesScreen> {
                               ? IconButton(
                                   icon: Icon(Icons.play_arrow, color: Colors.white),
                                   onPressed: () {
-                                    // Open DocumentOverlayScreen with audio only
                                     Navigator.push(
                                       context,
                                       MaterialPageRoute(
                                         builder: (_) => DocumentOverlayScreen(
-                                          imageFile: null, // Not needed for saved
+                                          imageFile: null,
                                           backendHost: backendHost,
-                                          // You may want to add a mode for saved file playback
+                                          textUrl: file['text_url'],
+                                          audioUrl: file['audio_url'],
                                         ),
                                       ),
                                     );
@@ -89,14 +89,14 @@ class _SavedFilesScreenState extends State<SavedFilesScreen> {
                                 )
                               : null,
                           onTap: () {
-                            // Open DocumentOverlayScreen with text/audio
                             Navigator.push(
                               context,
                               MaterialPageRoute(
                                 builder: (_) => DocumentOverlayScreen(
-                                  imageFile: null, // Not needed for saved
+                                  imageFile: null,
                                   backendHost: backendHost,
-                                  // You may want to add a mode for saved file playback
+                                  textUrl: file['text_url'],
+                                  audioUrl: file['audio_url'],
                                 ),
                               ),
                             );
