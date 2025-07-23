@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter_tts/flutter_tts.dart';
+import 'package:audioplayers/audioplayers.dart';
 
 class DocumentOverlayScreen extends StatefulWidget {
   final File? imageFile;
@@ -22,10 +23,38 @@ class _DocumentOverlayScreenState extends State<DocumentOverlayScreen> {
   bool loading = true;
   String? audioError;
   FlutterTts flutterTts = FlutterTts();
+  AudioPlayer? _audioPlayer;
+  PlayerState _playerState = PlayerState.stopped;
+  Duration _duration = Duration.zero;
+  Duration _position = Duration.zero;
+  bool _isPlaying = false;
+  bool _isSeeking = false;
 
   @override
   void initState() {
     super.initState();
+    _audioPlayer = AudioPlayer();
+    _audioPlayer!.onPlayerStateChanged.listen((state) {
+      if (!mounted) return;
+      setState(() {
+        _playerState = state;
+        _isPlaying = state == PlayerState.playing;
+      });
+    });
+    _audioPlayer!.onDurationChanged.listen((d) {
+      if (!mounted) return;
+      setState(() {
+        _duration = d;
+      });
+    });
+    _audioPlayer!.onPositionChanged.listen((p) {
+      if (!mounted) return;
+      if (!_isSeeking) {
+        setState(() {
+          _position = p;
+        });
+      }
+    });
     if (widget.textUrl != null) {
       _fetchSavedText();
     } else if (widget.imageFile != null) {
@@ -85,7 +114,6 @@ class _DocumentOverlayScreenState extends State<DocumentOverlayScreen> {
   }
 
   Future<void> _generateAndSaveAudio(String text) async {
-    // Use flutter_tts to synthesize and save audio
     final dir = await getApplicationDocumentsDirectory();
     final file = File('${dir.path}/output_${DateTime.now().millisecondsSinceEpoch}.wav');
     await flutterTts.setLanguage("en-US");
@@ -94,20 +122,24 @@ class _DocumentOverlayScreenState extends State<DocumentOverlayScreen> {
     setState(() {
       localAudioPath = file.path;
     });
+    // Preload audio for duration
+    await _audioPlayer!.setSource(DeviceFileSource(file.path));
   }
 
   Future<void> _saveToSavedFiles(String text) async {
     final dir = await getApplicationDocumentsDirectory();
     final textFile = File('${dir.path}/output_${DateTime.now().millisecondsSinceEpoch}.txt');
     await textFile.writeAsString(text);
-    // Optionally, save a reference to the audio file as well
   }
 
   Future<void> _playPauseAudio() async {
     if (localAudioPath == null) return;
     try {
-      await flutterTts.stop();
-      await flutterTts.speak(extractedText ?? '');
+      if (_isPlaying) {
+        await _audioPlayer!.pause();
+      } else {
+        await _audioPlayer!.play(DeviceFileSource(localAudioPath!));
+      }
     } catch (e) {
       setState(() {
         audioError = 'Failed to play audio.';
@@ -116,8 +148,22 @@ class _DocumentOverlayScreenState extends State<DocumentOverlayScreen> {
     }
   }
 
+  Future<void> _seekTo(Duration position) async {
+    setState(() => _isSeeking = true);
+    await _audioPlayer!.seek(position);
+    setState(() => _isSeeking = false);
+  }
+
+  String _formatDuration(Duration d) {
+    String twoDigits(int n) => n.toString().padLeft(2, '0');
+    final minutes = twoDigits(d.inMinutes.remainder(60));
+    final seconds = twoDigits(d.inSeconds.remainder(60));
+    return '$minutes:$seconds';
+  }
+
   @override
   void dispose() {
+    _audioPlayer?.dispose();
     flutterTts.stop();
     super.dispose();
   }
@@ -198,12 +244,57 @@ class _DocumentOverlayScreenState extends State<DocumentOverlayScreen> {
                             padding: const EdgeInsets.only(bottom: 8.0),
                             child: Text(audioError!, style: TextStyle(color: Colors.redAccent)),
                           ),
-                        IconButton(
-                          icon: Icon(Icons.play_arrow, color: Colors.white, size: 36),
-                          onPressed: _playPauseAudio,
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            IconButton(
+                              icon: Icon(Icons.replay_10, color: Colors.white),
+                              tooltip: 'Rewind 10 seconds',
+                              onPressed: () {
+                                final newPos = _position - Duration(seconds: 10);
+                                _seekTo(newPos > Duration.zero ? newPos : Duration.zero);
+                              },
+                            ),
+                            IconButton(
+                              icon: Icon(_isPlaying ? Icons.pause : Icons.play_arrow, color: Colors.white, size: 36),
+                              tooltip: _isPlaying ? 'Pause' : 'Play',
+                              onPressed: _playPauseAudio,
+                            ),
+                            IconButton(
+                              icon: Icon(Icons.forward_10, color: Colors.white),
+                              tooltip: 'Forward 10 seconds',
+                              onPressed: () {
+                                final newPos = _position + Duration(seconds: 10);
+                                _seekTo(newPos < _duration ? newPos : _duration);
+                              },
+                            ),
+                            IconButton(
+                              icon: Icon(Icons.volume_up, color: Colors.white),
+                              tooltip: 'Volume',
+                              onPressed: () {},
+                            ),
+                          ],
+                        ),
+                        Slider(
+                          value: _position.inSeconds.toDouble().clamp(0, _duration.inSeconds.toDouble()),
+                          onChanged: (v) async {
+                            await _seekTo(Duration(seconds: v.toInt()));
+                          },
+                          min: 0,
+                          max: _duration.inSeconds.toDouble() > 0 ? _duration.inSeconds.toDouble() : 1,
+                          activeColor: Colors.white,
+                          inactiveColor: Colors.white24,
+                        ),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(_formatDuration(_position), style: TextStyle(color: Colors.white)),
+                            Text(_formatDuration(_duration), style: TextStyle(color: Colors.white)),
+                          ],
                         ),
                         SizedBox(height: 8),
-                        Text('Play Audio', style: TextStyle(color: Colors.white)),
+                        Text('Accessible Audio Player', style: TextStyle(color: Colors.white70)),
+                        Text('Swipe up/down for more options', style: TextStyle(color: Colors.white38, fontSize: 12)),
                       ],
                     ),
             ),
