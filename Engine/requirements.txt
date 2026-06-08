@@ -1,0 +1,9 @@
+fastapi
+uvicorn[standard]
+python-multipart
+Pillow
+pytesseract
+gTTS
+Werkzeug
+python-dotenv
+requests

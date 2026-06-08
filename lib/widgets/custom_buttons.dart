@@ -5,7 +5,7 @@ class CustomButton extends StatelessWidget {
   final IconData icon;
   final VoidCallback onPressed;
 
-  const CustomButton({required this.label, required this.icon, required this.onPressed});
+  const CustomButton({super.key, required this.label, required this.icon, required this.onPressed});
 
   @override
   Widget build(BuildContext context) {

@@ -1,372 +1,295 @@
+import 'dart:io';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
-import 'dart:convert';
-import 'dart:io';
-import 'package:path_provider/path_provider.dart';
 import 'package:flutter_tts/flutter_tts.dart';
-import 'package:just_audio/just_audio.dart';
-
-const String savedRecordingsFile = 'saved_recordings.json';
+import '../config/app_config.dart';
 
 class DocumentOverlayScreen extends StatefulWidget {
-  final File? imageFile;
+  final File imageFile;
   final String backendHost;
-  final String? textUrl;
-  final String? audioUrl;
-  const DocumentOverlayScreen({Key? key, this.imageFile, required this.backendHost, this.textUrl, this.audioUrl}) : super(key: key);
+
+  const DocumentOverlayScreen({
+    super.key,
+    required this.imageFile,
+    required this.backendHost,
+  });
 
   @override
-  State<DocumentOverlayScreen> createState() => _DocumentOverlayScreenState();
+  _DocumentOverlayScreenState createState() => _DocumentOverlayScreenState();
 }
 
 class _DocumentOverlayScreenState extends State<DocumentOverlayScreen> {
-  String? extractedText;
-  String? localAudioPath;
-  String? localTextPath;
-  bool loading = true;
-  String? audioError;
+  bool _isProcessing = false;
+  String? _extractedText;
+  String? _audioFilePath;
   FlutterTts flutterTts = FlutterTts();
-  AudioPlayer? _audioPlayer;
-  Duration _duration = Duration.zero;
-  Duration _position = Duration.zero;
   bool _isPlaying = false;
-  bool _isSeeking = false;
-  List<String> _lines = [];
-  int _currentLine = 0;
 
   @override
   void initState() {
     super.initState();
-    _audioPlayer = AudioPlayer();
-    _audioPlayer!.playerStateStream.listen((state) {
-      if (!mounted) return;
-      setState(() {
-        _isPlaying = state.playing;
-      });
+    _initializeTts();
+    _processImage();
+  }
+
+  void _initializeTts() {
+    flutterTts.setLanguage("en-US");
+    flutterTts.setSpeechRate(AppConfig.defaultSpeechRate);
+    flutterTts.setVolume(AppConfig.defaultVolume);
+    flutterTts.setPitch(AppConfig.defaultPitch);
+    
+    flutterTts.setStartHandler(() {
+      setState(() => _isPlaying = true);
     });
-    _audioPlayer!.durationStream.listen((d) {
-      if (!mounted) return;
-      setState(() {
-        _duration = d ?? Duration.zero;
-      });
+    
+    flutterTts.setCompletionHandler(() {
+      setState(() => _isPlaying = false);
     });
-    _audioPlayer!.positionStream.listen((p) {
-      if (!mounted) return;
-      if (!_isSeeking) {
-        setState(() {
-          _position = p;
-          if (_lines.isNotEmpty && _duration.inMilliseconds > 0) {
-            final perLine = _duration.inMilliseconds ~/ _lines.length;
-            _currentLine = (_position.inMilliseconds ~/ (perLine > 0 ? perLine : 1)).clamp(0, _lines.length - 1);
-          }
-        });
-      }
+    
+    flutterTts.setErrorHandler((msg) {
+      setState(() => _isPlaying = false);
+      _showErrorDialog('TTS Error: $msg');
     });
-    if (widget.textUrl != null && widget.audioUrl != null) {
-      _loadLocalSavedFile(widget.textUrl!, widget.audioUrl!);
-    } else if (widget.imageFile != null) {
-      _processImage();
-    }
   }
 
   Future<void> _processImage() async {
-    setState(() => loading = true);
-    var request = http.MultipartRequest(
-      'POST',
-      Uri.parse('http://${widget.backendHost}/extract/'),
-    );
-    request.files.add(await http.MultipartFile.fromPath('file', widget.imageFile!.path));
-    var response = await request.send();
-    if (response.statusCode == 200) {
-      var respStr = await response.stream.bytesToString();
-      var data = json.decode(respStr);
-      if (!mounted) return;
-      setState(() {
-        extractedText = data['extracted_text'];
-        _lines = data['extracted_text'].split(RegExp(r'\n+|(?<=\.)\s+'));
-        loading = false;
-      });
-      await _generateAndSaveAudioAndText(data['extracted_text']);
-    } else {
-      if (!mounted) return;
-      setState(() {
-        extractedText = 'Error: ${response.statusCode}';
-        loading = false;
-      });
-    }
-  }
+    setState(() => _isProcessing = true);
 
-  Future<void> _generateAndSaveAudioAndText(String text) async {
-    final dir = await getApplicationDocumentsDirectory();
-    final timestamp = DateTime.now().millisecondsSinceEpoch;
-    final textFile = File('${dir.path}/output_$timestamp.txt');
-    await textFile.writeAsString(text);
-    print('Saved text file: ${textFile.path}');
-    print('Text file exists: ${await textFile.exists()}');
-    print('Text file length: ${await textFile.length()}');
-
-    // Try to generate MP3 if supported
-    String audioPath = '${dir.path}/output_$timestamp.mp3';
-    bool mp3Success = false;
     try {
-      await flutterTts.setLanguage("en-US");
-      await flutterTts.setSpeechRate(0.5);
-      await flutterTts.synthesizeToFile(text, audioPath);
-      final audioFile = File(audioPath);
-      print('Saved audio file (mp3): ${audioFile.path}');
-      print('Audio file exists: ${await audioFile.exists()}');
-      print('Audio file length: ${await audioFile.length()}');
-      if (await audioFile.exists() && await audioFile.length() > 0) {
-        mp3Success = true;
-        setState(() {
-          localAudioPath = audioFile.path;
-          localTextPath = textFile.path;
-        });
-        await _audioPlayer!.setFilePath(audioFile.path);
-        await _saveToSavedFiles(textFile.path, audioFile.path, timestamp);
-      }
-    } catch (e) {
-      print('MP3 synthesizeToFile failed: $e');
-    }
-    if (!mp3Success) {
-      // Fallback to WAV
-      audioPath = '${dir.path}/output_$timestamp.wav';
-      try {
-        await flutterTts.synthesizeToFile(text, audioPath);
-        final audioFile = File(audioPath);
-        print('Saved audio file (wav): ${audioFile.path}');
-        print('Audio file exists: ${await audioFile.exists()}');
-        print('Audio file length: ${await audioFile.length()}');
-        setState(() {
-          localAudioPath = audioFile.path;
-          localTextPath = textFile.path;
-        });
-        await _audioPlayer!.setFilePath(audioFile.path);
-        await _saveToSavedFiles(textFile.path, audioFile.path, timestamp);
-      } catch (e) {
-        setState(() {
-          audioError = 'Failed to save audio/text: $e';
-        });
-        print('Save error: $e');
-      }
-    }
-  }
+      print('Debug: Backend host received: "${widget.backendHost}"');
+      
+      // Create multipart request
+      var request = http.MultipartRequest(
+        'POST',
+        Uri.parse('http://${widget.backendHost}/extract/'),
+      );
 
-  Future<void> _saveToSavedFiles(String textPath, String audioPath, int timestamp) async {
-    final dir = await getApplicationDocumentsDirectory();
-    final savedListFile = File('${dir.path}/$savedRecordingsFile');
-    List<Map<String, String>> savedList = [];
-    if (await savedListFile.exists()) {
-      final content = await savedListFile.readAsString();
-      savedList = List<Map<String, String>>.from(json.decode(content));
-    }
-    savedList.add({
-      'base': 'output_$timestamp',
-      'text_path': textPath,
-      'audio_path': audioPath,
-    });
-    await savedListFile.writeAsString(json.encode(savedList));
-  }
+      // Add the image file
+      request.files.add(
+        await http.MultipartFile.fromPath(
+          'image',
+          widget.imageFile.path,
+        ),
+      );
 
-  Future<void> _loadLocalSavedFile(String textPath, String audioPath) async {
-    setState(() => loading = true);
-    final textFile = File(textPath);
-    final audioFile = File(audioPath);
-    if (await textFile.exists() && await audioFile.exists()) {
-      final text = await textFile.readAsString();
-      setState(() {
-        extractedText = text;
-        _lines = text.split(RegExp(r'\n+|(?<=\.)\s+'));
-        localAudioPath = audioFile.path;
-        localTextPath = textFile.path;
-        loading = false;
-      });
-      await _audioPlayer!.setFilePath(audioFile.path);
-    } else {
-      setState(() {
-        extractedText = 'Saved file not found.';
-        loading = false;
-      });
-    }
-  }
+      print('Making request to: ${request.url}');
 
-  Future<void> _playPauseAudio() async {
-    if (localAudioPath == null) return;
-    try {
-      if (_isPlaying) {
-        await _audioPlayer!.pause();
+      // Send the request
+      var response = await request.send();
+      var responseData = await response.stream.bytesToString();
+
+      if (response.statusCode == 200) {
+        var jsonResponse = json.decode(responseData);
+        
+        setState(() {
+          _extractedText = jsonResponse['text'] ?? 'No text extracted';
+          _audioFilePath = jsonResponse['audio_file'];
+        });
+
+        print('Text extracted: ${_extractedText?.substring(0, 100)}...');
+        print('Audio file: $_audioFilePath');
       } else {
-        await _audioPlayer!.play();
+        throw Exception('Server returned status code: ${response.statusCode}');
       }
     } catch (e) {
-      setState(() {
-        audioError = 'Failed to play audio.';
-      });
-      print('Audio playback error: $e');
+      print('Error processing image: $e');
+      _showErrorDialog('Failed to process image: $e');
+    } finally {
+      setState(() => _isProcessing = false);
     }
   }
 
-  Future<void> _seekTo(Duration position) async {
-    setState(() => _isSeeking = true);
-    await _audioPlayer!.seek(position);
-    setState(() => _isSeeking = false);
+  Future<void> _playAudio() async {
+    if (_audioFilePath != null) {
+      try {
+        await flutterTts.speak(_extractedText ?? '');
+      } catch (e) {
+        _showErrorDialog('Failed to play audio: $e');
+      }
+    } else {
+      _showErrorDialog('No audio file available');
+    }
   }
 
-  String _formatDuration(Duration d) {
-    String twoDigits(int n) => n.toString().padLeft(2, '0');
-    final minutes = twoDigits(d.inMinutes.remainder(60));
-    final seconds = twoDigits(d.inSeconds.remainder(60));
-    return '$minutes:$seconds';
-  }
-
-  @override
-  void dispose() {
-    _audioPlayer?.dispose();
-    flutterTts.stop();
-    super.dispose();
+  void _showErrorDialog(String message) {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Error'),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF23263A),
+      backgroundColor: const Color(0xFFEFEFEF),
+      appBar: AppBar(
+        title: const Text('Document Processing'),
+        backgroundColor: Colors.blue.shade600,
+        foregroundColor: Colors.white,
+        elevation: 0,
+      ),
       body: SafeArea(
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+        child: Padding(
+          padding: const EdgeInsets.all(24.0),
+          child: Column(
+            children: [
+              // Image Preview
+              Container(
+                height: 200,
+                width: double.infinity,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(16),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.1),
+                      blurRadius: 10,
+                      offset: const Offset(0, 5),
+                    ),
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: Image.file(
+                    widget.imageFile,
+                    fit: BoxFit.cover,
+                  ),
+                ),
+              ),
+              
+              const SizedBox(height: 24),
+              
+              // Processing Status
+              if (_isProcessing)
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.blue.shade50,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.blue.shade200),
+                  ),
+                  child: Row(
                     children: [
-                      Text('Image 00X', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                      Text('Audio File 00X', style: TextStyle(color: Colors.white70)),
+                      SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          valueColor: AlwaysStoppedAnimation<Color>(Colors.blue.shade600),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Text(
+                        'Processing document...',
+                        style: TextStyle(
+                          color: Colors.blue.shade700,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
                     ],
                   ),
-                  IconButton(
-                    icon: Icon(Icons.close, color: Colors.white, size: 28),
-                    onPressed: () => Navigator.pop(context),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: loading
-                  ? Center(child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        CircularProgressIndicator(color: Colors.white),
-                        SizedBox(height: 16),
-                        Text('Processing, please wait...', style: TextStyle(color: Colors.white70)),
-                      ],
-                    ))
-                  : Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8),
-                      child: Container(
-                        width: double.infinity,
-                        decoration: BoxDecoration(
-                          color: Colors.black,
-                          borderRadius: BorderRadius.circular(24),
+                ),
+              
+              // Extracted Text
+              if (_extractedText != null && !_isProcessing)
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Extracted Text:',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.grey.shade800,
                         ),
-                        padding: const EdgeInsets.all(24),
-                        child: (extractedText == null || extractedText!.trim().isEmpty)
-                            ? Text('No text could be extracted from this image.', style: TextStyle(color: Colors.white70, fontSize: 18))
-                            : Scrollbar(
-                                thumbVisibility: true,
-                                child: ListView.builder(
-                                  itemCount: _lines.length,
-                                  itemBuilder: (context, idx) => Padding(
-                                    padding: const EdgeInsets.symmetric(vertical: 4.0),
-                                    child: Text(
-                                      _lines[idx],
-                                      style: TextStyle(
-                                        color: idx == _currentLine ? Colors.amber : Colors.white,
-                                        fontWeight: idx == _currentLine ? FontWeight.bold : FontWeight.normal,
-                                        fontSize: 18,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
                       ),
-                    ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12),
-              child: localAudioPath == null
-                  ? Container(
-                      width: double.infinity,
-                      decoration: BoxDecoration(
-                        color: Colors.white10,
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        children: [
-                          CircularProgressIndicator(),
-                          SizedBox(height: 8),
-                          Text('Generating audio...', style: TextStyle(color: Colors.grey, fontSize: 16)),
-                        ],
-                      ),
-                    )
-                  : Column(
-                      children: [
-                        if (audioError != null)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 8.0),
-                            child: Text(audioError!, style: TextStyle(color: Colors.redAccent)),
+                      const SizedBox(height: 12),
+                      Expanded(
+                        child: Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: Colors.grey.shade300),
                           ),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            IconButton(
-                              icon: Icon(Icons.replay_10, color: Colors.white),
-                              tooltip: 'Rewind 10 seconds',
-                              onPressed: () {
-                                final newPos = _position - Duration(seconds: 10);
-                                _seekTo(newPos > Duration.zero ? newPos : Duration.zero);
-                              },
+                          child: SingleChildScrollView(
+                            child: Text(
+                              _extractedText!,
+                              style: TextStyle(
+                                fontSize: 16,
+                                color: Colors.grey.shade700,
+                                height: 1.5,
+                              ),
                             ),
-                            IconButton(
-                              icon: Icon(_isPlaying ? Icons.pause : Icons.play_arrow, color: Colors.white, size: 36),
-                              tooltip: _isPlaying ? 'Pause' : 'Play',
-                              onPressed: _playPauseAudio,
-                            ),
-                            IconButton(
-                              icon: Icon(Icons.forward_10, color: Colors.white),
-                              tooltip: 'Forward 10 seconds',
-                              onPressed: () {
-                                final newPos = _position + Duration(seconds: 10);
-                                _seekTo(newPos < _duration ? newPos : _duration);
-                              },
-                            ),
-                          ],
+                          ),
                         ),
-                        Slider(
-                          value: _position.inSeconds.toDouble().clamp(0, _duration.inSeconds.toDouble()),
-                          onChanged: (v) async {
-                            await _seekTo(Duration(seconds: v.toInt()));
-                          },
-                          min: 0,
-                          max: _duration.inSeconds.toDouble() > 0 ? _duration.inSeconds.toDouble() : 1,
-                          activeColor: Colors.white,
-                          inactiveColor: Colors.white24,
+                      ),
+                    ],
+                  ),
+                ),
+              
+              // Action Buttons
+              if (_extractedText != null && !_isProcessing)
+                Column(
+                  children: [
+                    const SizedBox(height: 24),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        icon: Icon(_isPlaying ? Icons.pause : Icons.play_arrow),
+                        label: Text(_isPlaying ? 'Playing...' : 'Play Audio'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.green.shade600,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
                         ),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(_formatDuration(_position), style: TextStyle(color: Colors.white)),
-                            Text(_formatDuration(_duration), style: TextStyle(color: Colors.white)),
-                          ],
-                        ),
-                      ],
+                        onPressed: _isPlaying ? null : _playAudio,
+                      ),
                     ),
-            ),
-          ],
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        icon: const Icon(Icons.arrow_back),
+                        label: const Text('Back to Capture'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.white,
+                          foregroundColor: Colors.grey.shade800,
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        onPressed: () => Navigator.pop(context),
+                      ),
+                    ),
+                  ],
+                ),
+            ],
+          ),
         ),
       ),
     );
+  }
+
+  @override
+  void dispose() {
+    flutterTts.stop();
+    super.dispose();
   }
 } 
